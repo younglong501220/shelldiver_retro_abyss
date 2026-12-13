@@ -1,3 +1,4 @@
+import { isTouchDevice, mountVirtualPad } from '../virtualPad';
 import React, { useRef, useEffect, useCallback, useState } from 'react';
 import {
   PlayerStats,
@@ -74,6 +75,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   onRecordMaxDepth,
   onEmergencyRescue,
 }) => {
+  const touchMode = isTouchDevice();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   // Mutable Game Entities and Physics State (held in ref for high performance 60fps loop)
@@ -228,12 +230,29 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     });
   };
 
+  // 手機虛擬搖桿：左邊游動，右邊按住採礦雷射（自動瞄準最近的岩石）、浮上水面時靠港
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  useEffect(
+    () =>
+      mountVirtualPad({
+        buttons: [
+          { label: '靠港', sub: '水面', key: 'e', code: 'KeyE', color: 'rgba(14,116,144,.6)' },
+          { label: '雷射', sub: '按住採礦', key: 'TouchLaser', code: 'TouchLaser', primary: true, color: 'rgba(234,88,12,.65)' },
+        ],
+        visibleWhen: () => modeRef.current === 'DIVE' && !document.querySelector('.fixed.inset-0'),
+      }),
+    [],
+  );
+
   // Keyboard and Mouse Event Listeners
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       audioSys.init();
       gameStateRef.current.keys[e.key.toLowerCase()] = true;
       gameStateRef.current.keys[e.code] = true;
+      // 手機採礦鍵：按住時發射雷射（瞄準在遊戲迴圈裡自動處理）
+      if (e.key === 'TouchLaser') gameStateRef.current.mouse.isDown = true;
 
       // Surface Dock shortcut
       if ((e.code === 'KeyE' || e.key.toLowerCase() === 'e') && mode === 'DIVE') {
@@ -247,6 +266,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const handleKeyUp = (e: KeyboardEvent) => {
       gameStateRef.current.keys[e.key.toLowerCase()] = false;
       gameStateRef.current.keys[e.code] = false;
+      if (e.key === 'TouchLaser') gameStateRef.current.mouse.isDown = false;
     };
 
     window.addEventListener('keydown', handleKeyDown);
@@ -357,6 +377,23 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (p.y > WORLD_DEPTH) {
           p.y = WORLD_DEPTH;
           p.vy = 0;
+        }
+
+        // 手機觸控：按住採礦鍵時自動瞄準最近的岩石；沒按時面向游動方向
+        if (state.keys['TouchLaser']) {
+          let best: { x: number; y: number } | null = null;
+          let bestD = p.laserDist * 1.5;
+          for (const rock of state.rocks) {
+            const d = Math.hypot(rock.x - p.x, rock.y - p.y);
+            if (d < bestD) { bestD = d; best = rock; }
+          }
+          if (best) {
+            state.mouse.x = best.x - state.camera.x;
+            state.mouse.y = best.y - state.camera.y;
+          }
+        } else if (touchMode && (ax || ay)) {
+          state.mouse.x = p.x + ax * 100 - state.camera.x;
+          state.mouse.y = p.y + ay * 100 - state.camera.y;
         }
 
         // Rotate towards mouse cursor
